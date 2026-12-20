@@ -442,7 +442,6 @@ func NewUserspaceEngine(logf logger.Logf, conf Config) (_ Engine, reterr error) 
 		IdleFunc:       e.tundev.IdleDuration,
 		NetMon:         e.netMon,
 		SystemDialer:   conf.Dialer.SystemDial,
-		PacketListener: conf.Dialer.SystemPacketListen,
 		HealthTracker:  e.health,
 		ExtraRootCAs:   conf.ExtraRootCAs,
 		LookupHook:     conf.LookupHook,
@@ -452,6 +451,11 @@ func NewUserspaceEngine(logf logger.Logf, conf Config) (_ Engine, reterr error) 
 		PeerByKeyFunc:  e.PeerByKey,
 		ForceDiscoKey:  conf.ForceDiscoKey,
 		OnDERPRecv:     conf.OnDERPRecv,
+	}
+	// A custom listener cannot promise SO_REUSEPORT. Leave PacketListener
+	// nil otherwise so magicsock can bind a group of sockets on Linux.
+	if conf.Dialer.SystemPacketListener != nil {
+		magicsockOpts.PacketListener = conf.Dialer.SystemPacketListen
 	}
 	var err error
 	e.magicConn, err = magicsock.NewConn(magicsockOpts)

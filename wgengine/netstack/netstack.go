@@ -48,6 +48,7 @@ import (
 	"github.com/metacubex/tailscale/proxymap"
 	"github.com/metacubex/tailscale/syncs"
 	"github.com/metacubex/tailscale/tailcfg"
+	"github.com/metacubex/tailscale/tstime/mono"
 	"github.com/metacubex/tailscale/types/ipproto"
 	"github.com/metacubex/tailscale/types/logger"
 	"github.com/metacubex/tailscale/types/netmap"
@@ -240,6 +241,9 @@ type Impl struct {
 	injectWG  sync.WaitGroup         // wait for the inject goroutines
 	lb        *ipnlocal.LocalBackend // or nil
 	dns       *dns.Manager
+
+	// Last active network check (mono.Time), shared by all three inject goroutines.
+	lastNetworkReconcile atomic.Int64
 
 	// Before Start is called, there can IPv6 Neighbor Discovery from the
 	// OS landing on netstack. We need to drop those packets until Start.
@@ -688,6 +692,7 @@ func (ns *Impl) Start(b LocalBackend) error {
 	udpFwd := udp.NewForwarder(ns.ipstack, ns.acceptUDPNoICMP)
 	ns.ipstack.SetTransportProtocolHandler(tcp.ProtocolNumber, ns.wrapTCPProtocolHandler(tcpFwd.HandlePacket))
 	ns.ipstack.SetTransportProtocolHandler(udp.ProtocolNumber, ns.wrapUDPProtocolHandler(udpFwd.HandlePacket))
+	ns.lastNetworkReconcile.Store(int64(mono.Now()))
 	ns.injectWG.Add(1)
 	go func() { defer ns.injectWG.Done(); ns.injectToHost() }()
 	ns.injectWG.Add(1)
@@ -1086,31 +1091,39 @@ func (ns *Impl) outboundQueueForPacket(pkt *stack.PacketBuffer) outboundQueue {
 	}
 }
 
+// readOutbound returns the next packet or nil on shutdown. Only active
+// traffic schedules a network check, at most once per interval across queues.
+func (ns *Impl) readOutbound(q outboundQueue) *stack.PacketBuffer {
+	pkt := ns.linkEP.ReadContext(ns.ctx, q)
+	if pkt == nil {
+		if ns.ctx.Err() == nil {
+			panic("linkEndpoint.ReadContext returned nil with active context")
+		}
+		return nil
+	}
+
+	now := mono.Now()
+	last := ns.lastNetworkReconcile.Load()
+	if now.Sub(mono.Time(last)) >= activeNetworkReconcileInterval &&
+		ns.lastNetworkReconcile.CompareAndSwap(last, int64(now)) {
+		if mon := ns.dialer.NetMon(); mon != nil {
+			mon.Poll()
+		}
+	}
+	return pkt
+}
+
 // injectToWireGuard reads packets from the [outboundToWireGuard] [linkEndpoint]
 // queue and injects them into tstun for eventual delivery to wireguard-go via
 // [tun.Device.Read].
 func (ns *Impl) injectToWireGuard() {
-	var lastNetworkReconcile time.Time
 	for {
 		// TODO(jwhited): read-ahead and deliver a vector of packets to tstun
 		// for improved performance.
-		pkt := ns.linkEP.ReadContext(ns.ctx, outboundToWireGuard)
+		pkt := ns.readOutbound(outboundToWireGuard)
 		if pkt == nil {
-			if ns.ctx.Err() != nil {
-				return
-			}
-			panic("linkEndpoint.ReadContext returned nil with active context")
+			return
 		}
-		now := time.Now()
-		if now.Sub(lastNetworkReconcile) >= activeNetworkReconcileInterval {
-			if ns.dialer != nil {
-				if mon := ns.dialer.NetMon(); mon != nil {
-					mon.Poll()
-				}
-			}
-			lastNetworkReconcile = now
-		}
-
 		if debugPackets {
 			ns.logf("[v2] injectToWireGuard: % x",
 				stack.PayloadSince(pkt.NetworkHeader()).AsSlice())
@@ -1151,12 +1164,9 @@ func (ns *Impl) getInjectInboundPacketSlab() (slab []byte, packets []tun.ReadPac
 func (ns *Impl) injectToHost() {
 	inboundSlab, packets, writeBufs := ns.getInjectInboundPacketSlab()
 	for {
-		pkt := ns.linkEP.ReadContext(ns.ctx, outboundToHost)
+		pkt := ns.readOutbound(outboundToHost)
 		if pkt == nil {
-			if ns.ctx.Err() != nil {
-				return
-			}
-			panic("linkEndpoint.ReadContext returned nil with active context")
+			return
 		}
 		if debugPackets {
 			ns.logf("[v2] injectToHost: % x",
@@ -1183,12 +1193,9 @@ func (ns *Impl) injectToHost() {
 // Tailscale addresses are one example of packets that flow on this path.
 func (ns *Impl) injectLoopback() {
 	for {
-		pkt := ns.linkEP.ReadContext(ns.ctx, outboundLoopback)
+		pkt := ns.readOutbound(outboundLoopback)
 		if pkt == nil {
-			if ns.ctx.Err() != nil {
-				return
-			}
-			panic("linkEndpoint.ReadContext returned nil with active context")
+			return
 		}
 		if debugPackets {
 			ns.logf("[v2] injectLoopback: % x",
