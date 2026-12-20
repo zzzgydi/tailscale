@@ -822,7 +822,12 @@ func (f *forwarder) send(ctx context.Context, fq *forwardQuery, rr resolverAndDe
 		explicitRetry.Store(true)
 		return nil, truncatedResponseError{resp}
 	}
-	thenTCP := func(ctx context.Context) ([]byte, error) {
+	thenTCP := func(ctx context.Context) (ret []byte, err error) {
+		if f.verboseFwd {
+			defer func() {
+				f.logf("forwarder.sendTCP(%q) [%d] = %v, %v", rr.name.Addr, id, len(ret), err)
+			}()
+		}
 		// Report the disabled retry instead of waiting out the context.
 		if skipTCP {
 			return nil, errTCPRetryDisabled
