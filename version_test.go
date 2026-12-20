@@ -20,7 +20,7 @@ func TestGoVersion(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Skipping test on Windows")
 	}
-	goModVersion := mustGetGoModVersion(t, true)
+	goModVersion := mustGetGoModVersion(t)
 
 	goToolCmd := exec.Command("./tool/go", "version")
 	goToolOutput, err := goToolCmd.Output()
@@ -42,7 +42,7 @@ func TestGoVersion(t *testing.T) {
 	}
 }
 
-func mustGetGoModVersion(t *testing.T, includePatchVersion bool) string {
+func mustGetGoModVersion(t *testing.T) string {
 	t.Helper()
 
 	goModBytes, err := os.ReadFile("go.mod")
@@ -59,13 +59,5 @@ func mustGetGoModVersion(t *testing.T, includePatchVersion bool) string {
 		t.Fatal("no Go version found in go.mod")
 	}
 
-	version := modFile.Go.Version
-
-	parts := strings.Split(version, ".")
-	if !includePatchVersion {
-		if len(parts) >= 2 {
-			version = parts[0] + "." + parts[1]
-		}
-	}
-	return version
+	return modFile.Go.Version
 }

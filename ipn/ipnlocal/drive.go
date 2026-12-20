@@ -17,7 +17,7 @@ import (
 
 	"github.com/metacubex/tailscale/drive"
 	"github.com/metacubex/tailscale/ipn"
-	"github.com/metacubex/tailscale/tailcfg"
+	"github.com/metacubex/tailscale/tailcfg/peercap"
 	"github.com/metacubex/tailscale/types/logger"
 	"github.com/metacubex/tailscale/types/views"
 	"github.com/metacubex/tailscale/util/httpm"
@@ -389,7 +389,7 @@ func (s driveRemoteSource) Remotes() iter.Seq[*drive.Remote] {
 						b.logf("[v2] taildrive: peer %s (%s, id=%v) PeerAPI unreachable", peerKey, peerName, peerID)
 						return false
 					}
-					if cn.PeerHasCap(peer, tailcfg.PeerCapabilityTaildriveSharer) {
+					if cn.PeerHasCap(peer, peercap.TaildriveSharer) {
 						b.logf("[v2] taildrive: peer %s (%s, id=%v) available", peerKey, peerName, peerID)
 						return true
 					}

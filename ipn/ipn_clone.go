@@ -12,6 +12,7 @@ import (
 
 	"github.com/metacubex/tailscale/drive"
 	"github.com/metacubex/tailscale/tailcfg"
+	"github.com/metacubex/tailscale/tailcfg/peercap"
 	"github.com/metacubex/tailscale/types/opt"
 	"github.com/metacubex/tailscale/types/persist"
 	"github.com/metacubex/tailscale/types/preftype"
@@ -104,6 +105,7 @@ var _PrefsCloneNeedsRegeneration = Prefs(struct {
 	AppConnector               AppConnectorPrefs
 	PostureChecking            bool
 	NetfilterKind              string
+	Tailnet                    string
 	RemoteConfig               bool
 	DriveShares                []*drive.Share
 	RelayServerPort            *uint16
@@ -250,7 +252,7 @@ var _HTTPHandlerCloneNeedsRegeneration = HTTPHandler(struct {
 	Path          string
 	Proxy         string
 	Text          string
-	AcceptAppCaps []tailcfg.PeerCapability
+	AcceptAppCaps []peercap.Cap
 	Redirect      string
 }{})
 

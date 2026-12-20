@@ -40,7 +40,7 @@ type Publisher[T any] struct {
 type publisherCore struct {
 	client *Client
 	stop   stopFlag
-	typ    reflect.Type // cached reflect.TypeFor[T]()
+	typ    reflect.Type // cached reflect.TypeOf((*T)(nil)).Elem()
 }
 
 func newPublisher[T any](c *Client) *Publisher[T] {

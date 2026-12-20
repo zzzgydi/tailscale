@@ -8,6 +8,7 @@ package ipnstate
 
 import (
 	"fmt"
+	"github.com/metacubex/tailscale/util/go120/cmp"
 	"github.com/metacubex/tailscale/util/go120/slices"
 	"html"
 	"io"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/metacubex/tailscale/tailcfg"
+	"github.com/metacubex/tailscale/tailcfg/nodecap"
 	"github.com/metacubex/tailscale/tka"
 	"github.com/metacubex/tailscale/types/key"
 	"github.com/metacubex/tailscale/types/views"
@@ -92,7 +94,7 @@ type Status struct {
 // TKAKey describes a key trusted by tailnet lock.
 type TKAKey struct {
 	Kind     string
-	Key      key.NLPublic
+	Key      key.TLPublic
 	Metadata map[string]string
 	Votes    uint
 }
@@ -120,7 +122,7 @@ type TailnetLockStatus struct {
 
 	// PublicKey describes the node's tailnet-lock public key.
 	// It may be zero if the node has not logged in.
-	PublicKey key.NLPublic
+	PublicKey key.TLPublic
 
 	// NodeKey describes the node's current node-key. This field is not
 	// populated if the node is not operating (i.e. waiting for a login).
@@ -171,6 +173,10 @@ type NetworkLockUpdate = TailnetLockUpdate
 type TailnetStatus struct {
 	// Name is the name of the network that's currently in use.
 	Name string
+
+	// StableID is the stable, unique identifier of the tailnet, as used to
+	// identify the tailnet in the Tailscale API.
+	StableID tailcfg.StableTailnetID
 
 	// MagicDNSSuffix is the network's MagicDNS suffix for nodes
 	// in the network such as "userfoo.tailscale.net".
@@ -224,6 +230,15 @@ type PeerStatusLite struct {
 	LastHandshake time.Time
 }
 
+// The WireGuard session protocols reported in [PeerStatus.Protocol].
+const (
+	// ProtocolWireGuardV1 is WireGuard with the Noise IKpsk2 handshake.
+	ProtocolWireGuardV1 = "wg-v1"
+	// ProtocolWireGuardV1TSPQHybridV1 is WireGuard with the hybrid
+	// post-quantum Noise IKhfs+psk2 handshake using ML-KEM-768.
+	ProtocolWireGuardV1TSPQHybridV1 = "wg-v1-ts-pqh-v1"
+)
+
 // PeerStatus describes a peer node and its current state.
 // WARNING: The fields in PeerStatus are merged by the AddPeer method in the StatusBuilder.
 // When adding a new field to PeerStatus, you must update AddPeer to handle merging
@@ -276,6 +291,18 @@ type PeerStatus struct {
 	ExitNode       bool      // true if this is the currently selected exit node.
 	ExitNodeOption bool      // true if this node can be an exit node (offered && approved)
 
+	// Protocol is the protocol of the current WireGuard session with this peer,
+	// such as [ProtocolWireGuardV1TSPQHybridV1].
+	// It is empty if there is no session.
+	Protocol string `json:",omitzero"`
+
+	// LastProtocol is the protocol of the WireGuard session
+	// last established with this peer, such as [ProtocolWireGuardV1TSPQHybridV1].
+	// Unlike Protocol, it is kept after the session ends.
+	// It is empty if no session has been established with this peer
+	// since tailscaled started, or if the peer's node key has changed since.
+	LastProtocol string `json:",omitzero"`
+
 	// Active is whether the node was recently active. The
 	// definition is somewhat undefined but has historically and
 	// currently means that there was some packet sent to this
@@ -302,7 +329,7 @@ type PeerStatus struct {
 	// Deprecated: use CapMap instead. See https://github.com/tailscale/tailscale/issues/11508
 	// Every value is Capabilities is also a key in CapMap, even if it
 	// has no values in that map.
-	Capabilities []tailcfg.NodeCapability `json:",omitempty"`
+	Capabilities []nodecap.Cap `json:",omitempty"`
 
 	// CapMap is a map of capabilities to their values.
 	CapMap tailcfg.NodeCapMap `json:",omitempty"`
@@ -356,7 +383,7 @@ const (
 )
 
 // HasCap reports whether ps has the given capability.
-func (ps *PeerStatus) HasCap(cap tailcfg.NodeCapability) bool {
+func (ps *PeerStatus) HasCap(cap nodecap.Cap) bool {
 	return ps.CapMap.Contains(cap)
 }
 
@@ -365,7 +392,7 @@ func (ps *PeerStatus) HasCap(cap tailcfg.NodeCapability) bool {
 // Examples: an exit node, a subnet router, an app connector, etc.
 // It is the analogue of [tailcfg.Node.IsRouter].
 func (ps *PeerStatus) IsRouter() bool {
-	// TODO(sfllaw): Keep this aligned with dbx.Node.IsSubnetRouter.
+	// TODO(sfllaw): Keep this aligned with dbx.Node.IsRouter.
 	if ps.AllowedIPs == nil {
 		return false
 	}
@@ -384,6 +411,11 @@ func (ps *PeerStatus) IsRouter() bool {
 // IsTagged reports whether ps is tagged.
 func (ps *PeerStatus) IsTagged() bool {
 	return ps.Tags != nil && ps.Tags.Len() > 0
+}
+
+// IsConn25Connector reports whether ps describes a conn25 connector.
+func (ps *PeerStatus) IsConn25Connector() bool {
+	return ps.HasCap(nodecap.Conn25Connector)
 }
 
 // StatusBuilder is a request to construct a Status. A new StatusBuilder is
@@ -527,6 +559,12 @@ func (sb *StatusBuilder) AddPeer(peer key.NodePublic, st *PeerStatus) {
 	}
 	if v := st.LastHandshake; !v.IsZero() {
 		e.LastHandshake = v
+	}
+	if v := st.Protocol; v != "" {
+		e.Protocol = v
+	}
+	if v := st.LastProtocol; v != "" {
+		e.LastProtocol = v
 	}
 	if v := st.Created; !v.IsZero() {
 		e.Created = v
@@ -682,6 +720,9 @@ table tbody tr:nth-child(even) td { background-color: #f5f5f5; }
 		)
 		f("<td>")
 
+		if cmp.Or(ps.LastProtocol, ps.Protocol) == ProtocolWireGuardV1TSPQHybridV1 {
+			f("hybrid-pq<br>")
+		}
 		if ps.Active {
 			if ps.Relay != "" && ps.CurAddr == "" {
 				f("relay <b>%s</b>", html.EscapeString(ps.Relay))
@@ -749,7 +790,7 @@ type PingResult struct {
 
 	// DERPRegionID is non-zero DERP region ID if DERP was used.
 	// It is not currently set for TSMP pings.
-	DERPRegionID int
+	DERPRegionID tailcfg.DERPRegionID
 
 	// DERPRegionCode is the three-letter region code
 	// corresponding to DERPRegionID.

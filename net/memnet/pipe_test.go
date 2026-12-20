@@ -115,3 +115,9 @@ func TestLimit(t *testing.T) {
 		t.Error(err)
 	}
 }
+
+// TestDeadlineAfterClose checks that setting a deadline on a closed pipe
+// doesn't leave a timer goroutine behind. An http.Server can do that if it's
+// closed between accepting a conn and starting its TLS handshake, which sets
+// the handshake deadlines. synctest.Test fails if a goroutine started in its
+// bubble is still blocked when it returns.

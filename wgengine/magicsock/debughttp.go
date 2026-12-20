@@ -5,9 +5,9 @@ package magicsock
 
 import (
 	"fmt"
+	"github.com/metacubex/http"
 	"html"
 	"io"
-	"github.com/metacubex/http"
 	"net/netip"
 	"sort"
 	"strings"
@@ -42,7 +42,7 @@ func (c *Conn) ServeHTTPDebug(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintf(w, "<h2 id=derp><a href=#derp>#</a> DERP</h2><ul>")
 	if c.derpMap != nil {
 		type D struct {
-			regionID   int
+			regionID   tailcfg.DERPRegionID
 			lastWrite  time.Time
 			createTime time.Time
 		}
@@ -129,7 +129,7 @@ func (c *Conn) ServeHTTPDebug(w http.ResponseWriter, r *http.Request) {
 }
 
 func printEndpointHTML(w io.Writer, ep *endpoint) {
-	lastRecv := ep.lastRecvWG.LoadAtomic()
+	lastRecv := ep.lastRecvWG.Load()
 
 	ep.mu.Lock()
 	defer ep.mu.Unlock()

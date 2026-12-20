@@ -5,13 +5,16 @@ package acme
 
 import (
 	"context"
+	"github.com/metacubex/tailscale/util/go120/iter"
 	"net"
+	"strconv"
 	"time"
 
 	"github.com/metacubex/tailscale/envknob"
 	"github.com/metacubex/tailscale/ipn"
 	"github.com/metacubex/tailscale/ipn/ipnlocal"
 	"github.com/metacubex/tailscale/tailcfg"
+	"github.com/metacubex/tailscale/types/views"
 	"github.com/metacubex/tailscale/util/set"
 )
 
@@ -98,11 +101,7 @@ func (e *extension) refreshApplicableCerts(ctx context.Context, b *ipnlocal.Loca
 		}
 		want.Add(host)
 	}
-	sc.Webs()(func(hp ipn.HostPort, _ ipn.WebServerConfigView) bool {
-		host, _, err := net.SplitHostPort(string(hp))
-		if err != nil {
-			return true
-		}
+	httpsWebHosts(sc)(func(host string) bool {
 		consider(host)
 		return true
 	})
@@ -122,6 +121,7 @@ func (e *extension) refreshApplicableCerts(ctx context.Context, b *ipnlocal.Loca
 	}
 
 	for d := range want {
+		d := d
 		e.Go(func() {
 			ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 			defer cancel()
@@ -141,10 +141,7 @@ func serveConfigUsesACMECerts(sc ipn.ServeConfigView) bool {
 		return false
 	}
 	usesCerts := false
-	sc.Webs()(func(ipn.HostPort, ipn.WebServerConfigView) bool {
-		usesCerts = true
-		return false
-	})
+	httpsWebHosts(sc)(func(string) bool { usesCerts = true; return false })
 	if usesCerts {
 		return true
 	}
@@ -169,4 +166,58 @@ func serveConfigUsesACMECerts(sc ipn.ServeConfigView) bool {
 		return !usesCerts
 	})
 	return usesCerts
+}
+
+// httpsWebHosts returns an iterator over the hostnames of the Web
+// entries in sc that are served over HTTPS. It covers background,
+// foreground, and Service Web entries.
+//
+// A Web entry does not record whether it is HTTP or HTTPS. That lives
+// on the TCP handler for the entry's port in the same config: the
+// node's handlers for background and foreground entries, and the
+// Service's handlers for Service entries. Entries whose handler does
+// not have HTTPS set, such as those from `tailscale serve --http=80`,
+// are skipped because they never need a cert.
+func httpsWebHosts(sc ipn.ServeConfigView) iter.Seq[string] {
+	type webMap = views.MapFn[ipn.HostPort, *ipn.WebServerConfig, ipn.WebServerConfigView]
+	type tcpMap = views.MapFn[uint16, *ipn.TCPPortHandler, ipn.TCPPortHandlerView]
+	return func(yield func(string) bool) {
+		// walk yields the HTTPS hosts of one Web map, resolving each
+		// entry's port against the TCP handlers in tcp. It reports
+		// whether iteration should continue.
+		walk := func(web webMap, tcp tcpMap) bool {
+			keepGoing := true
+			web.All()(func(hp ipn.HostPort, _ ipn.WebServerConfigView) bool {
+				host, portStr, err := net.SplitHostPort(string(hp))
+				if err != nil {
+					return true
+				}
+				port, err := strconv.ParseUint(portStr, 10, 16)
+				if err != nil {
+					return true
+				}
+				th, ok := tcp.GetOk(uint16(port))
+				if !ok || !th.HTTPS() {
+					return true
+				}
+				keepGoing = yield(host)
+				return keepGoing
+			})
+			return keepGoing
+		}
+		if !walk(sc.Web(), sc.TCP()) {
+			return
+		}
+		keepGoing := true
+		sc.Foreground().All()(func(_ string, conf ipn.ServeConfigView) bool {
+			keepGoing = walk(conf.Web(), conf.TCP())
+			return keepGoing
+		})
+		if !keepGoing {
+			return
+		}
+		sc.Services().All()(func(_ tailcfg.ServiceName, svc ipn.ServiceConfigView) bool {
+			return walk(svc.Web(), svc.TCP())
+		})
+	}
 }

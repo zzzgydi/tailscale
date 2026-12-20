@@ -9,8 +9,8 @@ import (
 	"github.com/metacubex/http"
 	"testing"
 
-	"golang.org/x/net/dns/dnsmessage"
 	"github.com/metacubex/tailscale/net/dns/publicdns"
+	"golang.org/x/net/dns/dnsmessage"
 )
 
 var testDoH = flag.Bool("test-doh", false, "do real DoH tests against the network")
@@ -59,8 +59,13 @@ func TestDoH(t *testing.T) {
 			}
 			c.Transport.(*http.Transport).CloseIdleConnections()
 
+			// Contents of DoHMeta are tested in TestDoHMeta.
+			if res.DoHMeta == nil {
+				t.Errorf("expected DoHMeta")
+			}
+
 			var p dnsmessage.Parser
-			h, err := p.Start(res)
+			h, err := p.Start(res.Bs)
 			if err != nil {
 				t.Fatal(err)
 			}

@@ -6,6 +6,8 @@
 package oauthkey
 
 import (
+	"github.com/metacubex/tailscale/util/authretry"
+
 	"context"
 	"errors"
 	"fmt"
@@ -20,7 +22,9 @@ import (
 )
 
 func init() {
-	feature.Register("oauthkey")
+	if !feature.Register("oauthkey") {
+		return
+	}
 	tailscale.HookResolveAuthKey.Set(resolveAuthKey)
 }
 
@@ -56,9 +60,15 @@ func resolveAuthKey(ctx context.Context, args tailscale.ResolveAuthKeyArgs) (str
 		ctx = context.WithValue(ctx, oauth2.HTTPClient, args.HTTPClient)
 	}
 
+	tokenSource := retryTokenSource{
+		ctx:      ctx,
+		source:   credentials.TokenSource(ctx),
+		attempts: args.AuthExchangeAttempts,
+	}
+
 	tsClient := tailscale.NewClient("-", nil)
 	tsClient.UserAgent = "tailscale-cli"
-	tsClient.HTTPClient = credentials.Client(ctx)
+	tsClient.HTTPClient = oauth2.NewClient(ctx, tokenSource)
 	tsClient.BaseURL = baseURL
 
 	caps := tailscale.KeyCapabilities{
@@ -77,6 +87,21 @@ func resolveAuthKey(ctx context.Context, args tailscale.ResolveAuthKeyArgs) (str
 		return "", err
 	}
 	return authkey, nil
+}
+
+type retryTokenSource struct {
+	ctx      context.Context
+	source   oauth2.TokenSource
+	attempts int
+}
+
+func (s retryTokenSource) Token() (token *oauth2.Token, err error) {
+	_, err = authretry.RetryOnTransientFailure(s.ctx, "oauth-token", s.attempts, func() (string, error) {
+		var tokenErr error
+		token, tokenErr = s.source.Token()
+		return "", tokenErr
+	})
+	return token, err
 }
 
 func parseOptionalAttributes(clientSecret string) (strippedSecret string, ephemeral bool, preauth bool, baseURL string, err error) {

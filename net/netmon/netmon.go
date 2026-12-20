@@ -1,9 +1,9 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-// Package monitor provides facilities for monitoring network
-// interface and route changes. It primarily exists to know when
-// portable devices move between different networks.
+// Package netmon provides facilities for monitoring network interface and
+// route changes. It primarily exists to know when portable devices move
+// between different networks.
 package netmon
 
 import (
@@ -54,6 +54,10 @@ type message interface {
 
 // osMon is the interface that each operating system-specific
 // implementation of the link monitor must implement.
+//
+// Lock order: Monitor.mu is acquired after any osMon lock. An osMon
+// may acquire Monitor.mu (e.g. winMon calls Monitor.isActive from OS
+// callbacks); Monitor must not call osMon methods while holding it.
 type osMon interface {
 	Close() error
 
@@ -77,7 +81,7 @@ type Monitor struct {
 	b       *eventbus.Client
 	changed *eventbus.Publisher[ChangeDelta]
 
-	om     osMon         // nil means not supported on this platform
+	om     osMon         // nil means not supported on this platform; its methods must not be called with mu held
 	change chan bool     // send false to wake poller, true to also force ChangeDeltas be sent
 	stop   chan struct{} // closed on Stop
 	static bool          // static Monitor that doesn't actually monitor
@@ -387,13 +391,9 @@ func New(bus *eventbus.Bus, logf logger.Logf) (*Monitor, error) {
 		lastWall: wallTime(),
 	}
 	m.changed = eventbus.Publish[ChangeDelta](m.b)
-	st, err := m.interfaceStateUncached()
-	if err != nil {
-		return nil, err
-	}
-	m.ifState = st
-	m.lastReconcile = time.Now()
-
+	// Subscribe to OS change notifications before taking the initial
+	// snapshot, so a change between the two is queued rather than lost.
+	var err error
 	m.om, err = newOSMon(bus, logf, m)
 	if err != nil {
 		return nil, err
@@ -402,14 +402,25 @@ func New(bus *eventbus.Bus, logf logger.Logf) (*Monitor, error) {
 		return nil, errors.New("newOSMon returned nil, nil")
 	}
 
+	st, err := m.interfaceStateUncached()
+	if err != nil {
+		m.om.Close()
+		return nil, err
+	}
+	m.ifState = st
+	m.lastReconcile = time.Now()
 	return m, nil
 }
 
 // NewStatic returns a Monitor that's a one-time snapshot of the network state
-// but doesn't actually monitor for changes. It should only be used in tests
-// and situations like cleanups or short-lived CLI programs.
+// but doesn't actually monitor for changes. It should only be used in tests,
+// situations like cleanups or short-lived CLI programs, and userspace-only
+// programs that don't need to react to network changes.
+//
+// It doesn't fail if the network state can't be read, such as in sandboxes
+// without netlink access. The snapshot is then empty.
 func NewStatic() *Monitor {
-	m := &Monitor{static: true}
+	m := &Monitor{static: true, ifState: &State{}} // callers expect non-nil
 	if st, err := m.interfaceStateUncached(); err == nil {
 		m.ifState = st
 	}
@@ -525,14 +536,14 @@ func (m *Monitor) Close() error {
 	if m.wallTimer != nil {
 		m.wallTimer.Stop()
 	}
+	started := m.started
+	m.mu.Unlock()
 
+	// Close the OS monitor without holding m.mu; see the osMon lock order.
 	var err error
 	if m.om != nil {
 		err = m.om.Close()
 	}
-
-	started := m.started
-	m.mu.Unlock()
 
 	if started {
 		m.goroutines.Wait()

@@ -137,7 +137,7 @@ func PrivateTypesForTest() set.Set[reflect.Type] {
 		reflect.TypeOf((*DiscoPrivate)(nil)).Elem(),
 		reflect.TypeOf((*MachinePrivate)(nil)).Elem(),
 		reflect.TypeOf((*NodePrivate)(nil)).Elem(),
-		reflect.TypeOf((*NLPrivate)(nil)).Elem(),
+		reflect.TypeOf((*TLPrivate)(nil)).Elem(),
 		reflect.TypeOf((*HardwareAttestationKey)(nil)).Elem(),
 	)
 }

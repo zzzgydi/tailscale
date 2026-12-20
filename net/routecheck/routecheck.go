@@ -16,6 +16,7 @@ import (
 	"github.com/metacubex/tailscale/ipn/ipnstate"
 	"github.com/metacubex/tailscale/net/netmon"
 	"github.com/metacubex/tailscale/tailcfg"
+	"github.com/metacubex/tailscale/tailcfg/nodecap"
 	"github.com/metacubex/tailscale/types/logger"
 	"github.com/metacubex/tailscale/types/netmap"
 	"github.com/metacubex/tailscale/util/clientmetric"
@@ -43,8 +44,8 @@ func IsEnabled(self tailcfg.NodeView) bool {
 		return false
 	}
 	// TODO(sfllaw): We intend to eventually enable this behaviour by default.
-	return self.HasCap(tailcfg.NodeAttrClientSideReachability) &&
-		self.HasCap(tailcfg.NodeAttrClientSideReachabilityRouteCheck)
+	return self.HasCap(nodecap.ClientSideReachability) &&
+		self.HasCap(nodecap.ClientSideReachabilityRouteCheck)
 }
 
 // Client generates Reports describing the result of both passive and active

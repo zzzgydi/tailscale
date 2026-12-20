@@ -14,8 +14,6 @@ import (
 	"github.com/metacubex/tailscale/util/must"
 )
 
-// TODO(bradfitz): fuzz this.
-
 func ExampleRequest() {
 	txID := stun.NewTxID()
 	req := stun.Request(txID)

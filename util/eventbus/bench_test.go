@@ -75,6 +75,7 @@ func BenchmarkSubsThroughput(b *testing.B) {
 	sub2 := eventbus.Subscribe[emptyEvent](scli2)
 
 	for _, sub := range []*eventbus.Subscriber[emptyEvent]{sub1, sub2} {
+		sub := sub
 		go func() {
 			for {
 				select {

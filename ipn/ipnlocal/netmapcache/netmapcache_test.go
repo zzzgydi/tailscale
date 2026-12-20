@@ -21,6 +21,7 @@ import (
 	"github.com/google/go-cmp/cmp/cmpopts"
 	"github.com/metacubex/tailscale/ipn/ipnlocal/netmapcache"
 	"github.com/metacubex/tailscale/tailcfg"
+	"github.com/metacubex/tailscale/tailcfg/nodecap"
 	"github.com/metacubex/tailscale/tka"
 	"github.com/metacubex/tailscale/types/ipproto"
 	"github.com/metacubex/tailscale/types/key"
@@ -120,13 +121,12 @@ func init() {
 			User:         30337,
 			Name:         "test.example.com.",
 			Key:          testNodeKey,
-			Hostinfo:     (&tailcfg.Hostinfo{Hostname: "test"}).View(),
-			Capabilities: []tailcfg.NodeCapability{"cap1"},
-			CapMap: map[tailcfg.NodeCapability][]tailcfg.RawMessage{
+			Capabilities: []nodecap.Cap{"cap1"},
+			CapMap: map[nodecap.Cap][]tailcfg.RawMessage{
 				"cap2": nil,
 			},
 		}).View(),
-		AllCaps: set.Of[tailcfg.NodeCapability]("cap1", "cap2"),
+		AllCaps: set.Of[nodecap.Cap]("cap1", "cap2"),
 		NodeKey: testNodeKey,
 
 		DNS: tailcfg.DNSConfig{Domains: []string{"example1.com", "example2.ac.uk"}}, // "dns"
@@ -139,7 +139,7 @@ func init() {
 
 		DERPMap: &tailcfg.DERPMap{ // "derp"
 			HomeParams: &tailcfg.DERPHomeParams{
-				RegionScore: map[int]float64{10: 0.31, 20: 0.141, 30: 0.592},
+				RegionScore: map[tailcfg.DERPRegionID]float64{10: 0.31, 20: 0.141, 30: 0.592},
 			},
 			OmitDefaultRegions: true,
 		},
@@ -212,7 +212,6 @@ func TestRoundTrip(t *testing.T) {
 			if diff := diffNetMaps(cmap, testMap); diff != "" {
 				t.Fatalf("Cached map differs (-got, +want):\n%s", diff)
 			}
-
 		})
 	}
 
@@ -283,12 +282,11 @@ func TestUpdateSelfOnly(t *testing.T) {
 		Name:         "alt.example.com.",
 		Key:          testNodeKey,
 		HomeDERP:     6174,
-		Hostinfo:     (&tailcfg.Hostinfo{Hostname: "alt"}).View(),
-		Capabilities: []tailcfg.NodeCapability{"cap1", "cap3"},
+		Capabilities: []nodecap.Cap{"cap1", "cap3"},
 	}
 	updated := *testMap // shallow copy
 	updated.SelfNode = newSelf.View()
-	updated.AllCaps = set.Of[tailcfg.NodeCapability]("cap1", "cap3")
+	updated.AllCaps = set.Of[nodecap.Cap]("cap1", "cap3")
 	updated.DNS = tailcfg.DNSConfig{Domains: []string{"example3.org", "example4.horse"}}
 
 	// Empty the peers and profiles so that we can verify the update does not
@@ -362,6 +360,21 @@ func TestUpdatePeers(t *testing.T) {
 		t.Fatalf("Load netmap failed: %v", err)
 	}
 	if diff := diffNetMaps(got, &updated); diff != "" {
+		t.Fatalf("Updated map differs (-got, +want):\n%s", diff)
+	}
+
+	// If we re-apply a previously-removed change, it should be persisted.
+	// See tailscale/tailscale#20795.
+	if err := c.UpdatePeers(context.Background(), []tailcfg.NodeView{testNode2}, nil); err != nil {
+		t.Errorf("UpdatePeers restoring an old peer: %v", err)
+	}
+
+	got2, err := c.Load(context.Background())
+	if err != nil {
+		t.Fatalf("Load netmap failed: %v", err)
+	}
+	updated.Peers = []tailcfg.NodeView{modNode1, testNode2, newNode3} // N.B. sorted
+	if diff := diffNetMaps(got2, &updated); diff != "" {
 		t.Fatalf("Updated map differs (-got, +want):\n%s", diff)
 	}
 }
@@ -463,6 +476,58 @@ func TestPartial(t *testing.T) {
 	})
 }
 
+func TestClearStore(t *testing.T) {
+	s := make(testStore)
+	c := netmapcache.NewCache(s)
+
+	// Initialize the cache with the test map so we get a baseline.
+	if err := c.Store(context.Background(), testMap); err != nil {
+		t.Fatalf("Store initial netmap: %s", err)
+	}
+
+	if got, err := c.Load(context.Background()); err != nil {
+		t.Errorf("error loading netmap: %s", err)
+	} else if len(got.Peers) == 0 {
+		t.Errorf("expected peers in netmap, got none. Loaded netmap: %+v", got)
+	}
+
+	if err := c.Clear(context.Background()); err != nil {
+		t.Errorf("error clearing netmap: %s", err)
+	}
+
+	if len(s) > 0 {
+		t.Errorf("expected testStore to be empty, got: %+v", s)
+	}
+}
+
+func TestOpenStore(t *testing.T) {
+	t.Run("non_exist", func(t *testing.T) {
+		if store, err := netmapcache.OpenStore(context.Background(), "/not/here"); store != nil || err != nil {
+			t.Errorf("expected a nil store and a nil error, got store: %+v, err: %s", store, err)
+		}
+	})
+
+	t.Run("exist", func(t *testing.T) {
+		dir := t.TempDir()
+		store, err := netmapcache.NewStore(context.Background(), dir)
+		if err != nil {
+			t.Fatalf("error creating store: %s", err)
+		}
+		if err := store.Store(context.Background(), "key", []byte("value")); err != nil {
+			t.Fatalf("error storing data in store: %s", err)
+		}
+		if err := store.Close(context.Background()); err != nil {
+			t.Fatalf("error closing store: %s", err)
+		}
+		if store, err := netmapcache.OpenStore(context.Background(), dir); store == nil || err != nil {
+			t.Errorf("expected a store and a nil error, got store: %+v, err: %s", store, err)
+		}
+		if err := store.Close(context.Background()); err != nil {
+			t.Fatalf("error closing store: %s", err)
+		}
+	})
+}
+
 // testStore is an in-memory implementation of the [netmapcache.Store] interface.
 type testStore map[string][]byte
 
@@ -507,6 +572,14 @@ func diffNetMaps(got, want *netmap.NetworkMap) string {
 		cmp.Comparer(eqViewsSlice(func(a, b ipproto.Proto) bool { return a == b })),
 	)
 }
+
+func (t testStore) Clear(context.Context) error {
+	for k := range t {
+		delete(t, k)
+	}
+	return nil
+}
+func (t testStore) Close(context.Context) error { return nil }
 
 func eqViewsSlice[T any](eqVal func(x, y T) bool) func(a, b views.Slice[T]) bool {
 	return func(a, b views.Slice[T]) bool {

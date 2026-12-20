@@ -13,7 +13,7 @@ import (
 
 // Value is an optional value to be JSON-encoded.
 // With [encoding/json], a zero Value is marshaled as a JSON null.
-// With [github.com/go-json-experiment/json], a zero Value is omitted from the
+// With [github.com/metacubex/jsonv2], a zero Value is omitted from the
 // JSON object if the Go struct field specified with omitzero.
 // The omitempty tag option should never be used with Value fields.
 type Value[T any] struct {

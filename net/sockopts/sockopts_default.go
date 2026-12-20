@@ -6,8 +6,19 @@
 package sockopts
 
 import (
+	"syscall"
+
 	"github.com/metacubex/tailscale/types/nettype"
 )
+
+// CanShareUDPPort reports whether this platform spreads inbound datagrams
+// across several UDP sockets sharing one local port.
+const CanShareUDPPort = false
+
+// SetReusePort returns [ErrUnsupported].
+func SetReusePort(c syscall.RawConn) error {
+	return ErrUnsupported
+}
 
 // SetBufferSize sets pconn's buffer to size for direction. size may be silently
 // capped depending on platform.

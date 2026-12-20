@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/metacubex/tailscale/feature"
+	"github.com/metacubex/tailscale/feature/buildfeatures"
 	"github.com/metacubex/tailscale/health"
 	"github.com/metacubex/tailscale/ipn"
 	"github.com/metacubex/tailscale/ipn/ipnext"
@@ -30,6 +31,7 @@ import (
 	"github.com/metacubex/tailscale/net/netutil"
 	"github.com/metacubex/tailscale/net/netx"
 	"github.com/metacubex/tailscale/syncs"
+	"github.com/metacubex/tailscale/tailcfg"
 	xacme "github.com/metacubex/tailscale/tempfork/acme"
 	"github.com/metacubex/tailscale/tsconst"
 	"github.com/metacubex/tailscale/types/logger"
@@ -42,16 +44,22 @@ import (
 const featureName = "acme"
 
 func init() {
-	feature.Register(featureName)
+	if !feature.Register(featureName) {
+		return
+	}
 	ipnext.RegisterExtension(featureName, newExtension)
 
 	ipnlocal.HookGetCertPEM.Set(getCertPEMHook)
 	ipnlocal.HookGetACMETLSALPNCert.Set(getACMETLSALPNCertHook)
 	ipnlocal.HookGetACMETLSALPNProto.Set(getACMETLSALPNProtoHook)
-	ipnlocal.HookUpdateCertRefreshLoop.Set(updateCertRefreshLoopHook)
+	if buildfeatures.HasServe {
+		// The refresh loop only renews certs for Serve's hostnames.
+		ipnlocal.HookUpdateCertRefreshLoop.Set(updateCertRefreshLoopHook)
+	}
 	ipnlocal.HookShutdownCertRefreshLoop.Set(shutdownCertRefreshLoopHook)
 	ipnlocal.HookConfigureCertsForTest.Set(configureCertsForTestHook)
 	ipnlocal.HookHandleC2NTLSCertStatus.Set(handleC2NTLSCertStatus)
+	ipnlocal.HookCertStatus.Set(certStatusHook)
 }
 
 // errNoExt is returned when a hook is invoked on a [*ipnlocal.LocalBackend]
@@ -269,6 +277,14 @@ func handleC2NTLSCertStatus(b *ipnlocal.LocalBackend, w http.ResponseWriter, r *
 		return
 	}
 	e.handleC2NTLSCertStatus(b, w, r)
+}
+
+func certStatusHook(b *ipnlocal.LocalBackend, domain string) (*tailcfg.C2NTLSCertInfo, error) {
+	e, err := extFor(b)
+	if err != nil {
+		return nil, err
+	}
+	return e.certStatus(b, domain)
 }
 
 // ACME / cert metrics. These are package-level (process-wide) because

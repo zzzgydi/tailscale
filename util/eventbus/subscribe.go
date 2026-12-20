@@ -332,7 +332,7 @@ type subscriberCore struct {
 	// subscribeType() and used by the dispatch closure to format
 	// slow-subscriber log messages.
 	typ reflect.Type
-	// typeName is the cached reflect.TypeFor[T]().String() result.
+	// typeName is the cached reflect.TypeOf((*T)(nil)).Elem().String() result.
 	// Computed once at construction time so the dispatch closure
 	// (which runs once per delivered event) doesn't allocate a
 	// fresh string on every call. The string is also independent
@@ -388,7 +388,7 @@ func newSubscriberFunc[T any](r *subscribeState, f func(T), logf logger.Logf) *S
 // Hoisting this out of the typed constructors (newSubscriber[T] and
 // newSubscriberFunc[T]) eliminates the bulk of their per-T stencil cost; the
 // only T-typed instructions left in each generic constructor are the
-// reflect.TypeFor[T]() call (whose body is shared via the
+// reflect.TypeOf((*T)(nil)).Elem() call (whose body is shared via the
 // internal/abi.TypeFor[T] dictionary) and the construction of the dispatch
 // closure itself.
 func newSubscriberCore(r *subscribeState, logf logger.Logf, typ reflect.Type) *subscriberCore {

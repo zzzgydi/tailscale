@@ -100,6 +100,7 @@ func TestDERPMesh(t *testing.T) {
 			equal: false,
 		},
 	} {
+		tt := tt
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 

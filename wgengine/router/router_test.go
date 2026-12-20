@@ -14,7 +14,7 @@ import (
 func TestConfigEqual(t *testing.T) {
 	testedFields := []string{
 		"LocalAddrs", "Routes", "LocalRoutes", "NewMTU",
-		"SubnetRoutes", "SNATSubnetRoutes", "StatefulFiltering",
+		"SubnetRoutes", "ServiceAddrs", "SNATSubnetRoutes", "StatefulFiltering",
 		"NetfilterMode", "NetfilterKind", "RemoveCGNATDropRule",
 	}
 	configType := reflect.TypeOf((*Config)(nil)).Elem()
@@ -107,6 +107,16 @@ func TestConfigEqual(t *testing.T) {
 			true,
 		},
 
+		{
+			&Config{ServiceAddrs: nets("100.99.1.1/32")},
+			&Config{ServiceAddrs: nets("100.99.1.2/32")},
+			false,
+		},
+		{
+			&Config{ServiceAddrs: nets("100.99.1.1/32")},
+			&Config{ServiceAddrs: nets("100.99.1.1/32")},
+			true,
+		},
 		{
 			&Config{SNATSubnetRoutes: false},
 			&Config{SNATSubnetRoutes: true},

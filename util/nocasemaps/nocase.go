@@ -1,8 +1,8 @@
 // Copyright (c) Tailscale Inc & contributors
 // SPDX-License-Identifier: BSD-3-Clause
 
-// nocasemaps provides efficient functions to set and get entries in Go maps
-// keyed by a string, where the string is always lower-case.
+// Package nocasemaps provides efficient functions to set and get entries in Go
+// maps keyed by a string, where the string is always lower-case.
 package nocasemaps
 
 import (
@@ -57,7 +57,7 @@ func Set[K ~string, V any](m map[K]V, k K, v V) {
 	//
 	// Alternatively, we could use string interning.
 	// See an example intern data structure, see:
-	//	https://github.com/go-json-experiment/json/blob/master/intern.go
+	//	https://github.com/metacubex/jsonv2/blob/master/intern.go
 	var a [stackArraySize]byte
 	m[K(appendToLower(a[:0], string(k)))] = v
 }
